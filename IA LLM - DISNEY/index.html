@@ -1,0 +1,589 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>DisneyIA — O Mundo Mágico da Conversa</title>
+    <link rel="icon" type="image/png" href="icon.png" />
+<script>
+document.addEventListener("DOMContentLoaded", () => {
+  const apiKeyInput = document.getElementById("apiKey");
+  const saveApiKeyBtn = document.getElementById("saveApiKey");
+  const messageInput = document.getElementById("messageInput");
+  const sendMessageBtn = document.getElementById("sendMessage");
+  const chatBox = document.getElementById("chatBox");
+
+  let apiKey = "";
+  let isProcessing = false;
+
+  // Carrega chave salva (se houver) e aplica máscara
+  const saved = localStorage.getItem("disney_api_key");
+  if (saved) {
+    apiKey = saved;
+    maskApiKeyInput();
+    enableChatControls();
+    addMessage("✨ Chave recuperada do navegador. Pronto para conversar!", "bot");
+  }
+
+  // Salvar chave
+  saveApiKeyBtn.addEventListener("click", () => {
+    const raw = apiKeyInput.value.trim();
+    if (!raw) {
+      addMessage("Por favor, insira uma chave de API válida.", "warning");
+      return;
+    }
+
+    apiKey = raw;
+    // Opcional: salvar em localStorage para conveniência
+    try { localStorage.setItem("disney_api_key", apiKey); } catch (e) { /* ignore */ }
+
+    maskApiKeyInput();
+    enableChatControls();
+    addMessage("✨ Chave salva com sucesso! Agora você pode conversar comigo sobre tudo da Disney!", "bot");
+  });
+
+  // Atalho Enter -> enviar (Shift+Enter para nova linha)
+  messageInput.addEventListener("keydown", (e) => {
+    if (e.key === "Enter" && !e.shiftKey) {
+      e.preventDefault();
+      if (!isProcessing) sendMessage();
+    }
+  });
+
+  sendMessageBtn.addEventListener("click", sendMessage);
+
+  // Funções principais
+  function enableChatControls() {
+    apiKeyInput.disabled = true;
+    saveApiKeyBtn.disabled = true;
+    messageInput.disabled = false;
+    sendMessageBtn.disabled = false;
+    messageInput.focus();
+  }
+
+  function maskApiKeyInput() {
+    // Mostra bullets e mantém valor real em memória
+    apiKeyInput.value = "••••••••••••••••";
+    apiKeyInput.type = "password";
+  }
+
+  async function sendMessage() {
+    const raw = messageInput.value;
+    const message = raw ? raw.trim() : "";
+    if (!message || isProcessing) return;
+
+    if (!isDisneyRelated(message)) {
+      addMessage("❗ Eu só posso responder perguntas relacionadas ao universo Disney! ✨", "warning");
+      messageInput.value = "";
+      return;
+    }
+
+    addMessage(message, "user");
+    messageInput.value = "";
+    showTypingIndicator();
+    await processQuestion(message);
+  }
+
+  async function processQuestion(question) {
+    isProcessing = true;
+    sendMessageBtn.disabled = true;
+
+    try {
+      const response = await callGeminiAPI(question);
+      removeTypingIndicator();
+      addMessage(response, "bot");
+    } catch (error) {
+      console.error("Erro ao processar pergunta:", error);
+      removeTypingIndicator();
+      addMessage("❌ Erro ao processar sua pergunta: " + (error.message || error), "error");
+    } finally {
+      isProcessing = false;
+      sendMessageBtn.disabled = false;
+    }
+  }
+
+  async function callGeminiAPI(question) {
+    if (!apiKey) throw new Error("Chave de API não encontrada. Salve a chave antes de usar.");
+
+    // Mesmo endpoint e body que você usava; ajuste conforme necessário
+    const apiUrl = `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent?key=${encodeURIComponent(apiKey)}`;
+    const body = {
+      contents: [
+        {
+          parts: [
+            {
+              text: `
+Você é a DisneyIA, uma inteligência artificial mágica que fala SOMENTE sobre o universo Disney.
+Inclui: filmes clássicos e novos, personagens, parques, Pixar, Marvel (da Disney) e Star Wars.
+Se o usuário perguntar algo fora da Disney, diga gentilmente:
+"Posso falar apenas sobre o mundo mágico da Disney! ✨"
+
+Pergunta do usuário: ${question}`
+            }
+          ]
+        }
+      ]
+    };
+
+    const res = await fetch(apiUrl, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    });
+
+    if (!res.ok) {
+      // tenta extrair mensagem de erro da API
+      let text;
+      try { text = await res.text(); } catch(e){ text = res.statusText; }
+      throw new Error(`Erro da API (${res.status}): ${text}`);
+    }
+
+    const data = await res.json();
+    // ajuste conforme a resposta real da API
+    return data?.candidates?.[0]?.content?.parts?.[0]?.text?.trim() || "Não consegui responder agora 😅";
+  }
+
+  // Utilitários de UI
+  function addMessage(text, sender) {
+    const div = document.createElement("div");
+    div.classList.add("message");
+
+    if (sender === "user") div.classList.add("user-message");
+    else if (sender === "bot") div.classList.add("bot-message");
+    else if (sender === "warning") div.classList.add("warning-message");
+    else div.classList.add("error-message");
+
+    // Segurança mínima: evita injeção de HTML não intencional
+    div.textContent = text;
+    // mas mantemos quebra de linha se houver '\n'
+    div.innerHTML = div.innerHTML.replace(/\n/g, "<br>");
+
+    chatBox.appendChild(div);
+    chatBox.scrollTop = chatBox.scrollHeight;
+  }
+
+  function showTypingIndicator() {
+    removeTypingIndicator(); // garante 1 apenas
+    const div = document.createElement("div");
+    div.classList.add("typing-indicator");
+    div.id = "typingIndicator";
+    div.innerHTML = `<div class="typing-dots">
+      <div class="typing-dot"></div>
+      <div class="typing-dot"></div>
+      <div class="typing-dot"></div>
+    </div>`;
+    chatBox.appendChild(div);
+    chatBox.scrollTop = chatBox.scrollHeight;
+  }
+
+  function removeTypingIndicator() {
+    const el = document.getElementById("typingIndicator");
+    if (el) el.remove();
+  }
+
+  function isDisneyRelated(message) {
+    const disneyKeywords = [
+      "disney","mickey","minnie","donald","pateta",
+      "elsa","anna","frozen","marvel","pixar",
+      "toy story","woody","buzz","cinderela","bela",
+      "ariel","parque","walt","star wars","luke","darth",
+      "avengers","princesa","filme","encanto","rapunzel",
+      "castelo","magic kingdom","disneyland","disney world"
+    ];
+    const lower = message.toLowerCase();
+    return disneyKeywords.some(k => lower.includes(k));
+  }
+});
+</script>
+
+    <!-- Fonte Poppins -->
+    <link
+      href="https://fonts.googleapis.com/css2?family=Poppins:wght@400;600&display=swap"
+      rel="stylesheet"
+    />
+
+    <style>
+      /* === RESET E BASE === */
+      * {
+        margin: 0;
+        padding: 0;
+        box-sizing: border-box;
+        font-family: "Poppins", sans-serif;
+      }
+
+      body {
+        color: #333;
+        min-height: 100vh;
+        display: flex;
+        justify-content: center;
+        align-items: center;
+        padding: 20px;
+        overflow: hidden;
+        position: relative;
+        transition: background-color 0.4s ease, color 0.4s ease;
+      }
+
+      /* === FUNDO GRADIENTE === */
+      body::before {
+        content: "";
+        position: fixed;
+        top: 0;
+        left: 0;
+        width: 200%;
+        height: 200%;
+        background: linear-gradient(135deg, #142850, #27496d, #00909e, #00a8ff, #142850);
+        background-size: 400% 400%;
+        animation: gradientMove 20s ease infinite;
+        z-index: -4;
+      }
+
+      @keyframes gradientMove {
+        0% { background-position: 0% 50%; }
+        50% { background-position: 100% 50%; }
+        100% { background-position: 0% 50%; }
+      }
+
+      /* === ESTRELAS === */
+      body::after {
+        content: "";
+        position: fixed;
+        top: 0;
+        left: 0;
+        width: 100%;
+        height: 100%;
+        background-image:
+          radial-gradient(white 1px, transparent 1px),
+          radial-gradient(white 2px, transparent 2px),
+          radial-gradient(white 1.5px, transparent 1.5px);
+        background-size: 150px 150px, 250px 250px, 200px 200px;
+        background-position: 0 0, 75px 75px, 150px 150px;
+        opacity: 0.4;
+        animation: starsFloat 25s linear infinite;
+        z-index: -3;
+      }
+
+      @keyframes starsFloat {
+        from { transform: translateY(0px); opacity: 0.4; }
+        50% { opacity: 0.6; }
+        to { transform: translateY(-50px); opacity: 0.4; }
+      }
+
+      /* === SÍMBOLOS DISNEY === */
+      .symbols {
+        position: fixed;
+        top: 0;
+        left: 0;
+        width: 100%;
+        height: 100%;
+        pointer-events: none;
+        overflow: hidden;
+        z-index: -2;
+      }
+
+      .symbol {
+        position: absolute;
+        font-size: 2rem;
+        opacity: 0.15;
+        color: white;
+        animation: floatUp 18s linear infinite;
+      }
+
+      @keyframes floatUp {
+        0% { transform: translateY(100vh) rotate(0deg); opacity: 0; }
+        10% { opacity: 0.25; }
+        50% { opacity: 0.4; }
+        90% { opacity: 0.25; }
+        100% { transform: translateY(-10vh) rotate(360deg); opacity: 0; }
+      }
+
+      /* === CONTAINER === */
+      .container {
+        width: 100%;
+        max-width: 900px;
+        background-color: white;
+        border-radius: 15px;
+        box-shadow: 0 10px 30px rgba(0, 0, 0, 0.2);
+        display: flex;
+        flex-direction: column;
+        height: 85vh;
+        overflow: hidden;
+        backdrop-filter: blur(6px);
+        transition: background-color 0.4s ease;
+      }
+
+      /* === CABEÇALHO === */
+      .header {
+        background: linear-gradient(to right, #003f7d, #0074d9);
+        color: white;
+        padding: 20px;
+        text-align: center;
+        position: relative;
+      }
+
+      .header h1 {
+        font-size: 1.8rem;
+        margin-bottom: 5px;
+      }
+
+      .header p {
+        font-size: 0.9rem;
+        opacity: 0.9;
+      }
+
+      .disney-logo {
+        position: absolute;
+        top: 15px;
+        right: 60px;
+        font-size: 2rem;
+      }
+
+      /* === BOTÃO MODO NOTURNO === */
+      .dark-mode-toggle {
+        position: absolute;
+        top: 15px;
+        right: 20px;
+        background: rgba(255, 255, 255, 0.25);
+        border: none;
+        border-radius: 50%;
+        width: 38px;
+        height: 38px;
+        cursor: pointer;
+        color: white;
+        font-size: 1.2rem;
+        transition: background-color 0.3s ease;
+      }
+
+      .dark-mode-toggle:hover {
+        background: rgba(255, 255, 255, 0.4);
+      }
+
+      /* === CHAT === */
+      .chat-container {
+        display: flex;
+        flex-direction: column;
+        flex: 1;
+        overflow: hidden;
+      }
+
+      .api-key-section {
+        padding: 20px;
+        background-color: #f0f8ff;
+        border-bottom: 1px solid #cce5ff;
+      }
+
+      .api-key-form {
+        display: flex;
+        gap: 10px;
+        flex-wrap: wrap;
+      }
+
+      .api-key-input {
+        flex: 1;
+        min-width: 200px;
+        padding: 12px 15px;
+        border: 1px solid #ced4da;
+        border-radius: 8px;
+        font-size: 1rem;
+      }
+
+      .btn {
+        padding: 12px 20px;
+        background: linear-gradient(to right, #0074d9, #00a8ff);
+        color: white;
+        border: none;
+        border-radius: 8px;
+        cursor: pointer;
+        font-weight: 600;
+      }
+
+      .chat-box {
+        flex: 1;
+        padding: 20px;
+        overflow-y: auto;
+        display: flex;
+        flex-direction: column;
+        gap: 15px;
+        background-color: #f8f9fa;
+      }
+
+      .message {
+        max-width: 80%;
+        padding: 12px 18px;
+        border-radius: 18px;
+        line-height: 1.5;
+        position: relative;
+      }
+
+      .user-message {
+        align-self: flex-end;
+        background: linear-gradient(to right, #0074d9, #00a8ff);
+        color: white;
+        border-bottom-right-radius: 5px;
+      }
+
+      .bot-message {
+        align-self: flex-start;
+        background-color: white;
+        color: #333;
+        border: 1px solid #e9ecef;
+        border-bottom-left-radius: 5px;
+      }
+
+      /* === INPUT DE MENSAGEM === */
+      .input-section {
+        position: sticky;
+        bottom: 0;
+        background-color: white;
+        border-top: 1px solid #e9ecef;
+        display: flex;
+        gap: 10px;
+        padding: 20px;
+        z-index: 10;
+      }
+
+      .message-input {
+        flex: 1;
+        padding: 12px 15px;
+        border: 1px solid #ced4da;
+        border-radius: 25px;
+        font-size: 1rem;
+        transition: all 0.3s ease;
+      }
+
+      .message-input:focus {
+        outline: none;
+        border-color: #00a8ff;
+        box-shadow: 0 0 5px rgba(0, 168, 255, 0.4);
+      }
+
+      .send-btn {
+        padding: 12px 20px;
+        background: linear-gradient(to right, #0074d9, #00a8ff);
+        color: white;
+        border: none;
+        border-radius: 25px;
+        cursor: pointer;
+        font-weight: 600;
+        transition: background 0.3s ease;
+      }
+
+      .send-btn:hover {
+        background: linear-gradient(to right, #005bb5, #0090e0);
+      }
+
+      /* === DARK MODE === */
+      body.dark {
+        color: #e0e0e0;
+      }
+
+      body.dark .container {
+        background-color: #121212;
+        box-shadow: 0 10px 25px rgba(255, 255, 255, 0.05);
+      }
+
+      body.dark .header {
+        background: linear-gradient(to right, #000814, #001d3d);
+      }
+
+      body.dark .chat-box {
+        background-color: #1a1a1a;
+      }
+
+      body.dark .bot-message {
+        background-color: #242424;
+        color: #eee;
+        border: 1px solid #333;
+      }
+
+      body.dark .input-section {
+        background-color: #1c1c1c;
+        border-top: 1px solid #333;
+      }
+
+      body.dark .message-input {
+        background-color: #2a2a2a;
+        color: white;
+        border: 1px solid #444;
+      }
+
+      body.dark .send-btn {
+        background: linear-gradient(to right, #0056b3, #0074d9);
+      }
+    </style>
+  </head>
+
+  <body>
+    <div class="symbols">
+      <div class="symbol" style="left: 5%; animation-delay: 0s;">🏰</div>
+      <div class="symbol" style="left: 20%; animation-delay: 3s;">✨</div>
+      <div class="symbol" style="left: 35%; animation-delay: 6s;">🐭</div>
+      <div class="symbol" style="left: 50%; animation-delay: 9s;">⭐</div>
+      <div class="symbol" style="left: 65%; animation-delay: 5s;">🎠</div>
+      <div class="symbol" style="left: 80%; animation-delay: 2s;">🪄</div>
+      <div class="symbol" style="left: 90%; animation-delay: 7s;">🎆</div>
+    </div>
+
+    <div class="container">
+      <div class="header">
+        <h1>DisneyIA</h1>
+        <p>Seu assistente mágico sobre tudo do mundo Disney ✨</p>
+        <div class="disney-logo">🏰</div>
+        <button class="dark-mode-toggle" id="darkModeToggle">🌙</button>
+      </div>
+
+      <div class="chat-container">
+        <div class="api-key-section">
+          <div class="api-key-form">
+            <input
+              type="password"
+              class="api-key-input"
+              placeholder="Digite sua chave da API do Google Gemini..."
+              id="apiKey"
+            />
+            <button class="btn" id="saveApiKey">Salvar Chave</button>
+          </div>
+          <p style="font-size: 0.85rem; color: #0074d9; margin-top: 5px;">
+            Obtenha uma chave gratuita em:
+            <a
+              href="https://aistudio.google.com/app/apikey"
+              target="_blank"
+              style="color: #00a8ff;"
+              >Google AI Studio</a>
+              <p style="font-size: 0.85rem; color: #0074d9; margin-top: 5px;">
+
+              Chave teste: AIzaSyCl8FeSMZsVJgUE12Sx_MWwWqzcgqyuLa8
+          </p>
+        </div>
+
+        <div class="chat-box" id="chatBox">
+          <div class="message bot-message">
+            🌟 Olá! Eu sou a <strong>DisneyIA</strong>, sua assistente sobre o
+            mundo mágico da Disney!  
+            Fale comigo sobre filmes, personagens, parques, Pixar, Marvel (Disney)
+            ou Star Wars.  
+            Vamos começar? ✨
+          </div>
+        </div>
+
+        <div class="input-section">
+          <input
+            type="text"
+            class="message-input"
+            placeholder="Pergunte algo sobre a Disney..."
+            id="messageInput"
+            disabled
+          />
+          <button class="send-btn" id="sendMessage" disabled>Enviar</button>
+        </div>
+      </div>
+    </div>
+
+    <script>
+      const darkToggle = document.getElementById("darkModeToggle");
+      darkToggle.addEventListener("click", () => {
+        document.body.classList.toggle("dark");
+        darkToggle.textContent = document.body.classList.contains("dark") ? "☀️" : "🌙";
+      });
+    </script>
+  </body>
+</html>
